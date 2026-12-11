@@ -1,0 +1,35 @@
+services:
+  nginx:
+    build: ./nginx
+    ports:
+      - "80:80"
+    depends_on:
+      - frontend
+      - dotnet-api
+      - go-api
+    networks:
+      - project3
+  frontend:
+    build: ./frontend
+    ports:
+      - "5000:5000"
+    environment:
+      DOTNET_API_URL: http://dotnet-api:8080
+      GO_API_URL: http://go-api:9090
+    networks:
+      - project3
+
+  dotnet-api:
+    build: ./dotnet-api
+    networks:
+      - project3
+
+  go-api:
+    build: ./go-api
+    networks:
+      - project3
+
+networks:
+  project3:
+    name: project3-network
+    driver: bridge

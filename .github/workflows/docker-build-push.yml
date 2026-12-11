@@ -1,0 +1,75 @@
+name: Project 3 Docker CI/CD
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: project3-production
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [frontend, dotnet-api, go-api, nginx]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push image
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          SERVICE: ${{ matrix.service }}
+        shell: bash
+        run: |
+          short_sha="${GITHUB_SHA:0:7}"
+          image="${DOCKERHUB_USERNAME}/${SERVICE}"
+
+          docker build -t "$image:latest" -t "$image:$short_sha" "./$SERVICE"
+          docker push "$image:$short_sha"
+          docker push "$image:latest"
+
+  deploy:
+    needs: build-and-push
+    runs-on: [self-hosted, Linux, X64]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Deploy the four images
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        shell: bash
+        run: |
+          short_sha="${GITHUB_SHA:0:7}"
+          override="$(mktemp "$RUNNER_TEMP/project3-compose.XXXXXX.yml")"
+          trap 'rm -f "$override"' EXIT
+
+          {
+            echo 'services:'
+            for service in frontend dotnet-api go-api nginx; do
+              printf '  %s:\n    image: %s/%s:%s\n' \
+                "$service" "$DOCKERHUB_USERNAME" "$service" "$short_sha"
+            done
+          } > "$override"
+
+          compose=(docker compose -p cscu-project3 -f docker-compose.yml -f "$override")
+          "${compose[@]}" up -d --pull always --no-build
+          "${compose[@]}" ps
